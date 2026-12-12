@@ -2,7 +2,7 @@
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from app.security import require_b1_shared_secret
 from app.services.agent_service import process_message as run_agent
@@ -15,6 +15,13 @@ class IncomingMessage(BaseModel):
     message: str
     language: str = "en"
     input_type: Literal["text", "voice", "button"] = "text"
+
+    @field_validator("user_id", "message")
+    @classmethod
+    def require_nonblank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Must not be blank")
+        return value
 
 
 class JobCard(BaseModel):

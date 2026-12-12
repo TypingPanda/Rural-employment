@@ -16,6 +16,8 @@
 
    Never commit `.env` or share its contents. The application rejects missing, empty, and known placeholder secret values at startup. `GROQ_API_KEY` is optional.
 
+   On Windows, Groq connections use the Windows certificate store with TLS verification enabled. Ensure your Windows trusted certificates are managed appropriately.
+
 3. Start PostgreSQL with pgvector using Docker Compose:
 
    ```powershell
@@ -43,6 +45,14 @@ Interactive API documentation is disabled. `/openapi.json` remains enabled and e
 ## B1 / B2 / F1 API contract
 
 - B1 calls `POST /process-message` with the `X-B1-Shared-Secret` header.
+- The `user_id` and `message` fields must contain non-whitespace text; blank
+  values receive HTTP 422 before message processing.
+- Profile review and age prompts support `language` codes `en`, `hi`, and `kn`
+  (including regional variants such as `hi-IN`); other codes fall back to English
+  for these prompts. User-provided profile values are displayed as supplied.
+- Age must be explicitly stated. If it is unclear, the user is asked to use the
+  wording shown in their language. A standalone yes does not establish age; a
+  separate confirmation is required after the completed profile is shown.
 - Internal B2 service endpoints use the `X-Internal-API-Key` header. These include candidate retrieval/deletion, profile tools, fraud tools, and `POST /jobs`.
 - `GET /jobs` is public job discovery.
 - F1 reviewer endpoints use the `X-API-Key` header:

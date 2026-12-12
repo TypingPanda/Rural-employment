@@ -4,9 +4,8 @@
 import json
 import re
 
-from groq import Groq
-
 from app.config import settings
+from app.services.groq_client import create_groq_client
 
 
 def rule_score(
@@ -64,7 +63,7 @@ def ai_score(
             "available": False,
         }
 
-    client = Groq(api_key=settings.groq_api_key)
+    client = create_groq_client(settings.groq_api_key)
 
     prompt = {
         "title": title,

@@ -2,12 +2,12 @@
 import json
 import time
 
-from groq import Groq
 from sqlalchemy import text
 
 from app.config import settings
 from app.database.connection import engine
 from app.security import hash_phone
+from app.services.groq_client import create_groq_client
 from app.services.llm_service import extract_profile
 from app.services.profile_service import save_draft, confirm_profile
 from app.services.matching_service import search_jobs
@@ -30,6 +30,72 @@ FOLLOWUP_QUESTIONS = {
     "preferred_job": "What type of job are you looking for?",
     "is_adult": "Are you 18 years or older?",
 }
+
+PROFILE_TEXT = {
+    "en": {
+        "age_question": 'Please reply "I am 18 or older" or "I am under 18".',
+        "underage": "You must be 18 or older to register.",
+        "no_draft": "I don't have a pending profile to confirm.",
+        "saved": "Your profile has been saved successfully.",
+        "edit": "What would you like to change in your profile?",
+        "review": "Please review your profile:",
+        "adult": "18 or older: Yes",
+        "instruction": "Reply yes to confirm or change to edit.",
+        "labels": ("Name", "Skills", "Experience (years)", "District", "Preferred job",
+                   "Minimum pay", "Start date", "Availability", "Language"),
+        "availability": {"full_time": "Full-time", "part_time": "Part-time"},
+    },
+    "hi": {
+        "age_question": 'कृपया जवाब दें: "मेरी उम्र 18 साल या उससे अधिक है" या "मेरी उम्र 18 साल से कम है"।',
+        "underage": "पंजीकरण के लिए आपकी उम्र कम से कम 18 वर्ष होनी चाहिए।",
+        "no_draft": "पुष्टि के लिए कोई प्रोफाइल नहीं है।",
+        "saved": "आपकी प्रोफाइल सफलतापूर्वक सहेज ली गई है।",
+        "edit": "आप अपनी प्रोफाइल में क्या बदलना चाहते हैं?",
+        "review": "कृपया अपनी प्रोफाइल जाँचें:",
+        "adult": "18 वर्ष या अधिक: हाँ",
+        "instruction": "पुष्टि के लिए हाँ या बदलाव के लिए बदलें लिखें।",
+        "labels": ("नाम", "कौशल", "अनुभव (वर्ष)", "जिला", "पसंदीदा काम",
+                   "न्यूनतम वेतन", "शुरू करने की तारीख", "उपलब्धता", "भाषा"),
+        "availability": {"full_time": "पूर्णकालिक", "part_time": "अंशकालिक"},
+    },
+    "kn": {
+        "age_question": 'ದಯವಿಟ್ಟು ಉತ್ತರಿಸಿ: "ನನ್ನ ವಯಸ್ಸು 18 ವರ್ಷ ಅಥವಾ ಹೆಚ್ಚು" ಅಥವಾ "ನನ್ನ ವಯಸ್ಸು 18 ವರ್ಷಕ್ಕಿಂತ ಕಡಿಮೆ".',
+        "underage": "ನೋಂದಣಿಗೆ ನಿಮಗೆ ಕನಿಷ್ಠ 18 ವರ್ಷ ವಯಸ್ಸಾಗಿರಬೇಕು.",
+        "no_draft": "ದೃಢೀಕರಿಸಲು ಯಾವುದೇ ಪ್ರೊಫೈಲ್ ಇಲ್ಲ.",
+        "saved": "ನಿಮ್ಮ ಪ್ರೊಫೈಲ್ ಯಶಸ್ವಿಯಾಗಿ ಉಳಿಸಲಾಗಿದೆ.",
+        "edit": "ನಿಮ್ಮ ಪ್ರೊಫೈಲ್‌ನಲ್ಲಿ ಏನನ್ನು ಬದಲಾಯಿಸಲು ಬಯಸುತ್ತೀರಿ?",
+        "review": "ದಯವಿಟ್ಟು ನಿಮ್ಮ ಪ್ರೊಫೈಲ್ ಪರಿಶೀಲಿಸಿ:",
+        "adult": "18 ವರ್ಷ ಅಥವಾ ಹೆಚ್ಚು: ಹೌದು",
+        "instruction": "ದೃಢೀಕರಿಸಲು ಹೌದು ಅಥವಾ ತಿದ್ದುಪಡಿಗೆ ಬದಲಿಸಿ ಎಂದು ಉತ್ತರಿಸಿ.",
+        "labels": ("ಹೆಸರು", "ಕೌಶಲ್ಯಗಳು", "ಅನುಭವ (ವರ್ಷಗಳು)", "ಜಿಲ್ಲೆ", "ಆದ್ಯತೆಯ ಕೆಲಸ",
+                   "ಕನಿಷ್ಠ ವೇತನ", "ಪ್ರಾರಂಭದ ದಿನಾಂಕ", "ಲಭ್ಯತೆ", "ಭಾಷೆ"),
+        "availability": {"full_time": "ಪೂರ್ಣ ಸಮಯ", "part_time": "ಅರೆಕಾಲಿಕ"},
+    },
+}
+
+PROFILE_FIELDS = (
+    "name", "skills", "experience_years", "district", "preferred_job",
+    "min_pay", "start_date", "availability", "language",
+)
+
+
+def profile_text(language):
+    code = language.strip().lower().replace("_", "-").split("-")[0]
+    return PROFILE_TEXT.get(code, PROFILE_TEXT["en"])
+
+
+def review_profile(draft, text):
+    details = []
+    for field, label in zip(PROFILE_FIELDS, text["labels"]):
+        value = draft.get(field)
+        if value is not None and value != []:
+            if isinstance(value, list):
+                value = ", ".join(value)
+            elif field == "availability":
+                value = text["availability"].get(value, value)
+            details.append(f"{label}: {value}")
+    return "\n".join([text["review"], *details, text["adult"], text["instruction"]])
+
 
 TOOLS = [
     {
@@ -138,7 +204,10 @@ def run_tool(name, phone_hash, message, followups_used):
             extracted = extract_profile(message, existing)
             draft = merge_profiles(existing, extracted)
 
-            result = save_draft(phone_hash, draft)
+            if existing is not None and draft == existing:
+                result = {"status": "needs_confirmation", "draft": existing}
+            else:
+                result = save_draft(phone_hash, draft)
             result["missing_fields"] = missing_fields(draft)
 
         elif name == "ask_followup":
@@ -203,26 +272,33 @@ def get_confirmed_profile(phone_hash):
 
 def process_message(user_id, message, language="en"):
     phone_hash = hash_phone(user_id)
-    normalized = message.strip().lower().strip(" .!?")
+    normalized = message.strip().casefold().strip(" .!?।")
+    text = profile_text(language)
 
     # Explicit confirmation is handled by Python, not left to the LLM.
-    if normalized in {"yes", "yes confirm", "confirm", "haan", "ha", "ಹೌದು"}:
+    if normalized in {"yes", "yes confirm", "confirm", "haan", "ha", "ಹೌದು", "हाँ", "हां", "हा"}:
         draft = get_pending(phone_hash)
 
         if not draft:
             return {
                 "status": "success",
-                "reply": "I don't have a pending profile to confirm.",
+                "reply": text["no_draft"],
             }
 
         if draft.get("is_adult") is False:
             return {
                 "status": "success",
-                "reply": "You must be 18 or older to register.",
+                "reply": text["underage"],
             }
 
         missing = missing_fields(draft)
         if missing:
+            if "is_adult" in missing:
+                return {
+                    "status": "needs_information",
+                    "reply": text["age_question"],
+                    "draft_profile": draft,
+                }
             questions = [
                 FOLLOWUP_QUESTIONS[field]
                 for field in missing[:3]
@@ -237,15 +313,15 @@ def process_message(user_id, message, language="en"):
 
         return {
             "status": "success",
-            "reply": "Your profile has been saved successfully.",
+            "reply": text["saved"],
             "needs_confirmation": False,
             "draft_profile": None,
         }
 
-    if normalized in {"change", "edit"}:
+    if normalized in {"change", "edit", "बदलें", "बदलिए", "ಬದಲಿಸಿ"}:
         return {
             "status": "needs_information",
-            "reply": "What would you like to change in your profile?",
+            "reply": text["edit"],
             "draft_profile": get_pending(phone_hash),
         }
 
@@ -257,24 +333,30 @@ def process_message(user_id, message, language="en"):
             if pending.get("is_adult") is False:
                 return {
                     "status": "needs_information",
-                    "reply": "You must be 18 or older to register.",
+                    "reply": text["underage"],
                 }
 
             missing = missing_fields(pending)
             if missing:
+                if "is_adult" in missing:
+                    return {
+                        "status": "needs_information",
+                        "reply": text["age_question"],
+                        "draft_profile": pending,
+                    }
                 questions = [
                     FOLLOWUP_QUESTIONS[field]
                     for field in missing[:3]
                 ]
                 return {
                     "status": "needs_information",
-                    "reply": "\\n".join(questions),
+                    "reply": "\n".join(questions),
                     "draft_profile": pending,
                 }
 
             return {
                 "status": "needs_information",
-                "reply": "Your profile is not confirmed yet. Please reply yes to confirm it before searching for jobs.",
+                "reply": review_profile(pending, text),
                 "needs_confirmation": True,
                 "draft_profile": pending,
             }
@@ -305,8 +387,22 @@ def process_message(user_id, message, language="en"):
     if not settings.groq_api_key:
         raise RuntimeError("GROQ_API_KEY is not configured")
 
-    client = Groq(api_key=settings.groq_api_key)
+    client = create_groq_client(settings.groq_api_key)
     pending = get_pending(phone_hash)
+
+    if pending:
+        started = time.perf_counter()
+        result = run_tool("save_profile", phone_hash, message, 0)
+        latency = int((time.perf_counter() - started) * 1000)
+        log_tool("save_profile", {}, result, latency)
+        pending = get_pending(phone_hash)
+
+    profile_rule = (
+        "The latest message has already been processed for profile updates; "
+        "do not call save_profile again for this message."
+        if pending else
+        "If the user provides profile details, call save_profile."
+    )
 
     system_prompt = f"""
 You are a helpful rural employment assistant on WhatsApp.
@@ -319,7 +415,7 @@ Current pending profile:
 
 Rules:
 - Never invent candidate information.
-- If the user provides profile details, call save_profile.
+- {profile_rule}
 - After saving, inspect missing_fields returned by the tool.
 - If fields are missing, call ask_followup.
 - Never ask more than three questions per turn.
@@ -403,16 +499,20 @@ Rules:
     draft = get_pending(phone_hash)
     missing = missing_fields(draft) if draft else []
 
-    if not final_reply:
-        final_reply = (
-            "I couldn't complete that step. "
-            "Please tell me again."
-        )
+    ready_for_confirmation = bool(draft and not missing and draft.get("is_adult") is True)
+    if ready_for_confirmation:
+        final_reply = review_profile(draft, text)
+    elif draft and draft.get("is_adult") is False:
+        final_reply = text["underage"]
+    elif draft and "is_adult" in missing and len(missing) <= 3:
+        final_reply = text["age_question"]
+    elif not final_reply:
+        final_reply = "I couldn't complete that step. Please tell me again."
 
     return {
         "status": "success",
         "reply": final_reply,
-        "needs_confirmation": bool(draft and not missing),
+        "needs_confirmation": ready_for_confirmation,
         "draft_profile": draft,
         "jobs": [],
     }

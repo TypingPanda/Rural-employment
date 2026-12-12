@@ -2,12 +2,12 @@
 import json
 from decimal import Decimal, InvalidOperation
 
-from groq import Groq
 from sqlalchemy import text
 
 from app.config import settings
 from app.database.connection import readonly_engine
 from app.services.embedding_service import embed
+from app.services.groq_client import create_groq_client
 
 
 def _to_decimal(value, field_name):
@@ -223,7 +223,7 @@ def rerank_with_groq(jobs, profile):
         "min_pay": profile.get("min_pay"),
     }
 
-    client = Groq(api_key=settings.groq_api_key)
+    client = create_groq_client(settings.groq_api_key)
 
     completion = client.chat.completions.create(
         model=settings.groq_model,
