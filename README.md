@@ -1,0 +1,51 @@
+# Rural Employment Connect Backend
+
+## Local setup
+
+1. Copy the example environment file:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+2. Generate four independent random secrets locally. Run this command four times and use a different output for each of `PHONE_HASH_SALT`, `REVIEWER_API_KEY`, `INTERNAL_API_KEY`, and `B1_SHARED_SECRET` in `.env`:
+
+   ```powershell
+   python -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+
+   Never commit `.env` or share its contents. The application rejects missing, empty, and known placeholder secret values at startup. `GROQ_API_KEY` is optional.
+
+3. Start PostgreSQL with pgvector using Docker Compose:
+
+   ```powershell
+   docker compose up -d
+   ```
+
+   The database initializes its schema from `app/database/schema.sql`.
+
+4. Install dependencies, seed local development data, and start the backend:
+
+   ```powershell
+   python -m pip install -r requirements.txt
+   python -m scripts.seed
+   uvicorn app.main:app --reload
+   ```
+
+5. Run the tests:
+
+   ```powershell
+   python -m pytest
+   ```
+
+Interactive API documentation is disabled. `/openapi.json` remains enabled and exposes the API schema; do not share it publicly without considering that exposure.
+
+## B1 / B2 / F1 API contract
+
+- B1 calls `POST /process-message` with the `X-B1-Shared-Secret` header.
+- Internal B2 service endpoints use the `X-Internal-API-Key` header. These include candidate retrieval/deletion, profile tools, fraud tools, and `POST /jobs`.
+- `GET /jobs` is public job discovery.
+- F1 reviewer endpoints use the `X-API-Key` header:
+  - `GET /review/flagged-jobs`
+  - `GET /review/audit-history`
+  - `PATCH /review/jobs/{job_id}`

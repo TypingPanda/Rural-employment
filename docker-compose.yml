@@ -1,0 +1,13 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16   # Postgres 16 with pgvector preinstalled
+    environment:
+      POSTGRES_USER: rec
+      POSTGRES_PASSWORD: rec
+      POSTGRES_DB: rec
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./app/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+volumes:
+  pgdata:
