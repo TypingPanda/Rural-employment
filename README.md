@@ -55,7 +55,15 @@ Interactive API documentation is disabled. `/openapi.json` remains enabled and e
   separate confirmation is required after the completed profile is shown.
 - Internal B2 service endpoints use the `X-Internal-API-Key` header. These include candidate retrieval/deletion, profile tools, fraud tools, and `POST /jobs`.
 - `GET /jobs` is public job discovery.
+- A listing flagged by the upfront-fee rule is held for human review, with a
+  minimum risk score of 61. The rule is a heuristic and requires human judgment;
+  it does not establish that a listing is fraudulent.
 - F1 reviewer endpoints use the `X-API-Key` header:
   - `GET /review/flagged-jobs`
   - `GET /review/audit-history`
   - `PATCH /review/jobs/{job_id}`
+- A reviewer approval changes employer trust by +5, rejection by -15, and hold
+  by 0, clamped to 0–100. Repeating the same decision does not apply it again;
+  changing a decision reverses its previously applied change first. Audit history
+  records the reviewer and old/new scores. Decisions made before this policy
+  have no recorded trust adjustment to reverse. Verification status is unchanged.

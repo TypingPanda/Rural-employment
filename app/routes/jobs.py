@@ -92,6 +92,9 @@ def submit_job(job: JobIn):
         trust_component,
     )
 
+    if fraud_service.UPFRONT_FEE_REASON in rule_reasons:
+        risk_score = max(risk_score, 61)
+
     level = fraud_service.tier(risk_score)
     status = fraud_service.STATUS_FOR_TIER[level]
 
@@ -326,19 +329,63 @@ def review_job(job_id: int, d: Decision):
         raise HTTPException(
             400, "decision must be approved, rejected or hold"
         )
+    if not d.reviewer.strip():
+        raise HTTPException(400, "reviewer must not be blank")
 
     with engine.begin() as c:
-        old = c.execute(
-            text("SELECT status FROM jobs WHERE job_id = :j"),
+        job = c.execute(
+            text("""
+                SELECT j.status, j.employer_id, e.trust_score
+                FROM jobs j
+                JOIN employers e ON e.employer_id = j.employer_id
+                WHERE j.job_id = :j
+                FOR UPDATE OF j, e
+            """),
             {"j": job_id},
-        ).scalar()
+        ).mappings().first()
 
-        if old is None:
+        if job is None:
             raise HTTPException(404, "Job not found")
+
+        previous = c.execute(
+            text("""
+                SELECT new_value
+                FROM audit_logs
+                WHERE entity = 'job' AND entity_id = :j
+                  AND action = 'review_decision'
+                ORDER BY audit_id DESC
+                LIMIT 1
+            """),
+            {"j": str(job_id)},
+        ).mappings().first()
+        previous_review = previous["new_value"] if previous else None
+        previous_effect = 0
+        if previous_review is not None and not isinstance(previous_review, dict):
+            raise HTTPException(409, "Previous review audit is invalid")
+        has_previous_effect = previous_review is not None and "trust_effect" in previous_review
+        if has_previous_effect:
+            previous_effect = previous_review["trust_effect"]
+            if not isinstance(previous_effect, int) or isinstance(previous_effect, bool):
+                raise HTTPException(409, "Previous trust adjustment is invalid")
+
+        old_trust = job["trust_score"]
+        if has_previous_effect and previous_review.get("decision") == d.decision:
+            new_trust = old_trust
+            trust_effect = previous_effect
+        else:
+            base_trust = max(0, min(100, old_trust - previous_effect))
+            adjustment = {"approved": 5, "rejected": -15, "hold": 0}[d.decision]
+            new_trust = max(0, min(100, base_trust + adjustment))
+            trust_effect = new_trust - base_trust
 
         c.execute(
             text("UPDATE jobs SET status = :s WHERE job_id = :j"),
             {"s": new_status, "j": job_id},
+        )
+
+        c.execute(
+            text("UPDATE employers SET trust_score = :score WHERE employer_id = :e"),
+            {"score": new_trust, "e": job["employer_id"]},
         )
 
         c.execute(
@@ -356,8 +403,14 @@ def review_job(job_id: int, d: Decision):
             "review_decision",
             "job",
             job_id,
-            {"status": old},
-            {"status": new_status},
+            {"status": job["status"], "trust_score": old_trust},
+            {
+                "status": new_status,
+                "decision": d.decision,
+                "reviewer": d.reviewer,
+                "trust_score": new_trust,
+                "trust_effect": trust_effect,
+            },
         )
 
     return {"job_id": job_id, "status": new_status}

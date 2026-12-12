@@ -8,6 +8,26 @@ from app.config import settings
 from app.services.groq_client import create_groq_client
 
 
+UPFRONT_FEE_REASON = "Asks candidate to pay upfront"
+
+
+def _asks_for_upfront_fee(description: str) -> bool:
+    pattern = (
+        r"(?:registration|joining|security|training|interview)\s*"
+        r"(?:fee|deposit|charge)|pay\s*(?:\u20b9|rs\.?|inr)?\s*"
+        r"\d+\s*(?:to|before|for)"
+    )
+    for match in re.finditer(pattern, description):
+        prefix = description[:match.start()]
+        suffix = description[match.end():]
+        if re.search(r"\b(?:no|without|zero|not)(?:\s+an?)?\s+(?:upfront\s+)?$", prefix):
+            continue
+        if re.match(r"\s*(?:(?:is|are|was|were)\s+)?(?:not|never)\s+(?:required|charged|needed|payable)\b", suffix):
+            continue
+        return True
+    return False
+
+
 def rule_score(
     description: str,
     salary: int | None,
@@ -17,26 +37,13 @@ def rule_score(
     score = 0
     reasons = []
 
-    rules = [
-        (
-            r"(registration|joining|security|training|interview)\s*"
-            r"(fee|deposit|charge)|pay\s*(?:\u20b9|rs\.?|inr)?\s*"
-            r"\d+\s*(to|before|for)",
-            50,
-            "Asks candidate to pay upfront",
-        ),
-        (
-            r"(only|contact).{0,20}(whatsapp|personal)|"
-            r"(gpay|phonepe|paytm|upi)",
-            20,
-            "Personal UPI/phone-only contact",
-        ),
-    ]
+    if _asks_for_upfront_fee(text_l):
+        score += 50
+        reasons.append(UPFRONT_FEE_REASON)
 
-    for pattern, points, reason in rules:
-        if re.search(pattern, text_l):
-            score += points
-            reasons.append(reason)
+    if re.search(r"(only|contact).{0,20}(whatsapp|personal)|(gpay|phonepe|paytm|upi)", text_l):
+        score += 20
+        reasons.append("Personal UPI/phone-only contact")
 
     # Temporary threshold; tune against labelled listings in Week 5.
     if salary and salary >= 50000 and experience_required == 0:
